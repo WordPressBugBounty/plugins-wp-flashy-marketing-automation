@@ -3,7 +3,7 @@
 Plugin Name: Wp Flashy Marketing Automation
 Plugin URI: https://flashy.app
 Description: Wordpress plugin for flashy.app to sync products, orders and customers and track events.
-Version: 2.0.15
+Version: 2.0.16
 Author: Flashy
 Author URI: https://flashy.app
 License: GPL
@@ -925,16 +925,27 @@ class wp_flashy
     }
 
     /**
+     * Allow third parties to add context to purchase events, same as
+     * `flashy_get_additional_contact_info` does for contacts.
+     *
+     * Usage:
+     *   add_filter('flashy_get_order_context', function ($context, $purchase_data) {
+     *       $context['coupon'] = 'SUMMER';
+     *       return $context;
+     *   }, 10, 2);
+     *
      * @param $purchase_data
      * @return mixed
      */
     public function getOrderContext($purchase_data)
 	{
-		$context = apply_filters("flashy_get_order_context", $purchase_data['order_id']);
+		$current = ( isset($purchase_data['context']) && is_array($purchase_data['context']) ) ? $purchase_data['context'] : array();
 
-		if( $context && gettype($context) === "array" )
+		$context = apply_filters("flashy_get_order_context", $current, $purchase_data);
+
+		if( $context && is_array($context) )
 		{
-			$purchase_data['context'] = array_merge($purchase_data['context'], $context);
+			$purchase_data['context'] = array_merge($current, $context);
 		}
 
 		return $purchase_data;

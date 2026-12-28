@@ -19,6 +19,17 @@ function flashy_get_product_reviews($product_id)
         return $cached_data;
     }
 
+    // Back off after an attempt (failed or in flight) so a product the API can't
+    // answer for isn't re-requested on every page view.
+    $last_attempt = (int) get_post_meta($product_id, '_flashy_reviews_attempted', true);
+
+    if ($last_attempt && (time() - $last_attempt) < HOUR_IN_SECONDS) {
+        return is_array($cached_data) ? $cached_data : null;
+    }
+
+    // Mark the attempt before calling, which also stops concurrent requests piling on.
+    update_post_meta($product_id, '_flashy_reviews_attempted', time());
+
     $review_data = Helper::tryOrLog(function () use ($product_id) {
         $response = flashy()->api->products->reviews($product_id);
 

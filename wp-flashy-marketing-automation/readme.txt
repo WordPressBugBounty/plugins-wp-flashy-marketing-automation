@@ -34,6 +34,10 @@ Add tracking pixels for - PageView, ViewContent, Add To Cart and Purchase, Purch
 = COLLECT MORE SUBSCRIBERS ON CHECK & SIGNUP PAGE =
 Add a checkbox on the pages you want to collect consent from your visitor who wants to accept marketing.
 
+= 2.0.16 =
+* Improvement: Better caching support
+* Bug Fixes: Minor bug fixes and stability improvements
+
 = 2.0.15 =
 * Fix: Compatibility issue with some hosting environments
 

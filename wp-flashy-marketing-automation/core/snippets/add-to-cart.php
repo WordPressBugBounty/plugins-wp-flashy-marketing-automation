@@ -1,6 +1,7 @@
 <?php
 
 $flashy_cart_data = null;
+$flashy_cart_has_items = false;
 
 function flashy_save_cookie($key, $data, $time = true)
 {
@@ -36,25 +37,44 @@ function flashy_cart_manager()
 
             function setFlashyCookie(cname, cvalue) {
                 var d = new Date();
-                d.setTime(d.getTime() + (365*24*60*60*1000));
+                // An empty value removes the cookie.
+                d.setTime(d.getTime() + (cvalue ? 365*24*60*60*1000 : -1000));
                 var expires = "expires="+ d.toUTCString();
                 document.cookie = cname + "=" + cvalue + ";" + expires + ";path=/";
             }
 
             window.addEventListener('onFlashy', function() {
 
-                function flashyCartManager() {
-                    var flashyCache = window.atob(getFlashyCookie("flashy_cache"));
+                // Decoded cookie value, or "" when the cookie is missing or unreadable.
+                // This runs on every store page, every 1.2s: it must never throw.
+                function readFlashyCartCookie(cname) {
+                    try {
+                        return window.atob(getFlashyCookie(cname));
+                    } catch (e) {
+                        return "";
+                    }
+                }
 
-                    var flashyCart = window.atob(getFlashyCookie("flashy_cart"));
+                function flashyCartManager() {
+                    var flashyCache = readFlashyCartCookie("flashy_cache");
+
+                    // The flashy_cart cookie only exists while the cart has items.
+                    var flashyCart = readFlashyCartCookie("flashy_cart");
 
                     if (flashyCache != flashyCart)
                     {
                         setFlashyCookie("flashy_cache", window.btoa(flashyCart));
 
-                        flashyCart = JSON.parse(flashyCart);
+                        if (!flashyCart)
+                            return;
 
-                        if( flashyCart.value && flashyCart.value > 0 )
+                        try {
+                            flashyCart = JSON.parse(flashyCart);
+                        } catch (e) {
+                            return;
+                        }
+
+                        if( flashyCart && flashyCart.value && flashyCart.value > 0 )
                             flashy('UpdateCart', flashyCart);
 
                         console.log("Flashy Update Cart:", flashyCart);
@@ -77,7 +97,7 @@ add_action('wp_footer', "flashy_cart_manager");
 function flashy_cart_updated()
 {
     global $woocommerce;
-    global $flashy_cart_data;
+    global $flashy_cart_data, $flashy_cart_has_items;
 
     $items = $woocommerce->cart->get_cart();
 
@@ -171,8 +191,14 @@ function flashy_cart_updated()
 
     $data['currency'] = get_woocommerce_currency();
 
-    // Store the cart data - will be set as cookie at the end of the request
     $flashy_cart_data = $data;
+    $flashy_cart_has_items = count($items) > 0;
+
+    // Sync the cookie right away. WooCommerce fires this hook while it persists the cart
+    // session, before any output, which is the only reliable moment on AJAX requests
+    // (?wc-ajax=add_to_cart, theme/plugin ajax add-to-cart, admin-ajax cart updates): by the
+    // time 'shutdown' runs the JSON body is already flushed and setcookie() is a no-op.
+    flashy_set_cart_cookie();
 
      if( flashy()->getContactId() && count($items) > 0 )
      {
@@ -182,22 +208,55 @@ function flashy_cart_updated()
 add_action('woocommerce_cart_updated', "flashy_cart_updated", 10, 2);
 
 /**
- * Set the flashy_cart cookie.
- * Uses a static flag to only set the cookie once per request.
+ * Keep the flashy_cart cookie in sync with the cart.
+ *
+ * The cookie only exists while the cart has items, and a Set-Cookie header is only sent
+ * when the browser's copy is out of date. A visitor with an empty cart and no cookie gets
+ * no header at all: WooCommerce recalculates an empty cart on every page view, so sending
+ * the cookie unconditionally put a Set-Cookie on every anonymous page, and page caches
+ * (nginx, Varnish, LiteSpeed, CDNs) refuse to store a response that sets a cookie.
+ *
+ * Can run several times per request.
  */
 function flashy_set_cart_cookie()
 {
-    global $flashy_cart_data;
-    static $cookie_set = false;
+    global $flashy_cart_data, $flashy_cart_has_items;
+    static $browser_value = false;
 
-    if ($flashy_cart_data !== null && !$cookie_set && !headers_sent()) {
-        $cookie_set = true;
-        flashy_log("Flashy cart cookie set: " . json_encode($flashy_cart_data), true);
-        flashy_save_cookie("flashy_cart", $flashy_cart_data);
+    if ($flashy_cart_data === null || headers_sent())
+        return;
+
+    // What the browser holds: what it sent us, then whatever we sent back during this request.
+    if ($browser_value === false)
+        $browser_value = empty($_COOKIE['flashy_cart']) ? null : wp_unslash($_COOKIE['flashy_cart']);
+
+    $value = $flashy_cart_has_items ? base64_encode(json_encode($flashy_cart_data)) : null;
+
+    if ($value === $browser_value)
+        return;
+
+    $browser_value = $value;
+
+    if ($value === null)
+    {
+        flashy_log("Flashy cart cookie removed: cart is empty");
+
+        setcookie("flashy_cart", "", time() - 3600, "/");
+
+        // flashy_cache is the footer script's copy of the last cart it reported. Removing both
+        // together keeps them consistent for pages still running an older, cached copy of that
+        // script, which cannot handle a missing flashy_cart next to a filled flashy_cache.
+        if (isset($_COOKIE['flashy_cache']))
+            setcookie("flashy_cache", "", time() - 3600, "/");
+
+        return;
     }
+
+    flashy_log("Flashy cart cookie set: " . json_encode($flashy_cart_data));
+    flashy_save_cookie("flashy_cart", $flashy_cart_data);
 }
 
-// For regular page loads
+// Fallbacks: flashy_cart_updated() already syncs the cookie as soon as the cart changes.
 add_action('wp_footer', 'flashy_set_cart_cookie', 9999);
 add_action('shutdown', 'flashy_set_cart_cookie', 0);
 
